@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken')
 const Model = require('objection').Model
 const validate = require('validate.js')
 const qr = require('qr-image')
+const crypto = require('crypto')
 
 const bcryptRegexp = /^\$2[ayb]\$[0-9]{2}\$[A-Za-z0-9./]{53}$/
 
@@ -317,8 +318,8 @@ module.exports = class User extends Model {
 
           try {
             const resp = await WIKI.models.users.afterLoginChecks(user, context, {
-              skipTFA: !strInfo.useForm,
-              skipChangePwd: !strInfo.useForm
+              skipTFA: false,
+              skipChangePwd: false
             })
             resolve(resp)
           } catch (err) {
@@ -406,16 +407,36 @@ module.exports = class User extends Model {
     return new Promise((resolve, reject) => {
       context.req.login(user, { session: false }, async errc => {
         if (errc) { return reject(errc) }
-        const jwtToken = await WIKI.models.users.refreshToken(user)
-        resolve({ jwt: jwtToken.token, redirect })
+        try {
+          const jwtToken = await WIKI.models.users.createSessionToken(user)
+          resolve({ jwt: jwtToken.token, redirect })
+        } catch (err) {
+          reject(err)
+        }
       })
     })
   }
 
   /**
-   * Generate a new token for a user
+   * Atomically claim the user's single interactive session and issue its JWT.
    */
-  static async refreshToken(user) {
+  static async createSessionToken(user) {
+    const sid = crypto.randomBytes(32).toString('hex')
+    const claimed = await WIKI.models.userSessions.claim(user.id, sid)
+    if (!claimed) throw new WIKI.Error.AuthSessionAlreadyActive()
+    try {
+      const token = await WIKI.models.users.refreshToken(user, sid)
+      return { ...token, sid }
+    } catch (err) {
+      await WIKI.models.userSessions.deleteBySid(user.id, sid)
+      throw err
+    }
+  }
+
+  /**
+   * Generate a new token for an existing active session.
+   */
+  static async refreshToken(user, sid) {
     if (_.isSafeInteger(user)) {
       user = await WIKI.models.users.query().findById(user).withGraphFetched('groups').modifyGraph('groups', builder => {
         builder.select('groups.id', 'permissions')
@@ -432,6 +453,11 @@ module.exports = class User extends Model {
       user.groups = await user.$relatedQuery('groups').select('groups.id', 'permissions')
     }
 
+    if (!_.isString(sid) || sid.length !== 64 || !(await WIKI.models.userSessions.isActive(user.id, sid))) {
+      throw new WIKI.Error.AuthRequired()
+    }
+    if (!user.isActive) throw new WIKI.Error.AuthAccountBanned()
+
     // Update Last Login Date
     // -> Bypass Objection.js to avoid updating the updatedAt field
     await WIKI.models.knex('users').where('id', user.id).update({ lastLoginAt: new Date().toISOString() })
@@ -439,6 +465,7 @@ module.exports = class User extends Model {
     return {
       token: jwt.sign({
         id: user.id,
+        sid,
         email: user.email,
         name: user.name,
         av: user.pictureUrl,
@@ -476,6 +503,8 @@ module.exports = class User extends Model {
         if (user.verifyTFA(securityCode)) {
           if (setup) {
             await user.enableTFA()
+            // Keep the setup token reusable for incorrect-code retries only.
+            await WIKI.models.userKeys.destroyToken({ token: continuationToken })
           }
           return WIKI.models.users.afterLoginChecks(user, context, { skipTFA: true })
         } else {
@@ -493,27 +522,24 @@ module.exports = class User extends Model {
     if (!newPassword || newPassword.length < 6) {
       throw new WIKI.Error.InputInvalid('Password must be at least 6 characters!')
     }
-    const usr = await WIKI.models.userKeys.validateToken({
-      kind: 'changePwd',
-      token: continuationToken
+    const continuation = await WIKI.models.userKeys.validateToken({
+      kind: ['changePwd', 'resetChangePwd'],
+      token: continuationToken,
+      returnKey: true
     })
+    const usr = continuation.user
+    if (!usr) throw new WIKI.Error.UserNotFound()
 
-    if (usr) {
-      await WIKI.models.users.query().patch({
-        password: newPassword,
-        mustChangePwd: false
-      }).findById(usr.id)
+    await WIKI.models.users.query().patch({
+      password: newPassword,
+      mustChangePwd: false
+    }).findById(usr.id)
+    usr.mustChangePwd = false
 
-      return new Promise((resolve, reject) => {
-        context.req.logIn(usr, { session: false }, async err => {
-          if (err) { return reject(err) }
-          const jwtToken = await WIKI.models.users.refreshToken(usr)
-          resolve({ jwt: jwtToken.token })
-        })
-      })
-    } else {
-      throw new WIKI.Error.UserNotFound()
-    }
+    return WIKI.models.users.afterLoginChecks(usr, context, {
+      skipTFA: continuation.kind === 'changePwd',
+      skipChangePwd: true
+    })
   }
 
   /**
@@ -863,6 +889,9 @@ module.exports = class User extends Model {
   static async logout (context) {
     if (!context.req.user || context.req.user.id === 2) {
       return '/'
+    }
+    if (context.req.user.sid) {
+      await WIKI.models.userSessions.deleteBySid(context.req.user.id, context.req.user.sid)
     }
     const usr = await WIKI.models.users.query().findById(context.req.user.id).select('providerKey')
     const provider = _.find(WIKI.auth.strategies, ['key', usr.providerKey])

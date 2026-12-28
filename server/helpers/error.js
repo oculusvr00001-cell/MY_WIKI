@@ -77,6 +77,10 @@ module.exports = {
     message: 'You must be authenticated to access this resource.',
     code: 1019
   }),
+  AuthSessionAlreadyActive: CustomError('AuthSessionAlreadyActive', {
+    message: 'This account already has an active session. Sign out from the other device or ask an administrator to release the session.',
+    code: 1021
+  }),
   AuthTFAFailed: CustomError('AuthTFAFailed', {
     message: 'Incorrect TFA Security Code.',
     code: 1005
