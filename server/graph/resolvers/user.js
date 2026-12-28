@@ -166,6 +166,18 @@ module.exports = {
         return graphHelper.generateError(err)
       }
     },
+    async releaseSession (obj, args, context) {
+      try {
+        if (!context.req.user || !WIKI.auth.checkAccess(context.req.user, ['manage:users'])) throw new WIKI.Error.AuthRequired()
+        if (!Number.isSafeInteger(args.id) || args.id <= 2) throw new WIKI.Error.UserDeleteProtected()
+        const target = await WIKI.models.users.query().findById(args.id).select('id')
+        if (!target) throw new WIKI.Error.UserNotFound()
+        const released = await WIKI.models.userSessions.releaseUser(args.id)
+        return { responseResult: graphHelper.generateSuccess(released ? 'User session released successfully' : 'No active session found for this user') }
+      } catch (err) {
+        return graphHelper.generateError(err)
+      }
+    },
     resetPassword (obj, args) {
       return false
     },
@@ -200,7 +212,7 @@ module.exports = {
           appearance: args.appearance
         })
 
-        const newToken = await WIKI.models.users.refreshToken(usr.id)
+        const newToken = await WIKI.models.users.refreshToken(usr.id, context.req.user.sid)
 
         return {
           responseResult: graphHelper.generateSuccess('User profile updated successfully'),
@@ -236,7 +248,7 @@ module.exports = {
           newPassword: args.new
         })
 
-        const newToken = await WIKI.models.users.refreshToken(usr)
+        const newToken = await WIKI.models.users.refreshToken(usr, context.req.user.sid)
 
         return {
           responseResult: graphHelper.generateSuccess('Password changed successfully'),
