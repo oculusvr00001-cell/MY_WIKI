@@ -144,7 +144,8 @@ module.exports = {
       if (mustRevalidate) {
         const jwtPayload = jwt.decode(securityHelper.extractJWT(req))
         try {
-          const newToken = await WIKI.models.users.refreshToken(jwtPayload.id)
+          if (!jwtPayload || !jwtPayload.sid || !(await WIKI.models.userSessions.isActive(jwtPayload.id, jwtPayload.sid))) throw new WIKI.Error.AuthRequired()
+          const newToken = await WIKI.models.users.refreshToken(jwtPayload.id, jwtPayload.sid)
           user = newToken.user
           user.permissions = user.getGlobalPermissions()
           user.groups = user.getGroups()
@@ -160,6 +161,12 @@ module.exports = {
           WIKI.logger.warn(errc)
           return next()
         }
+      }
+
+      // Renew the one active interactive session on every authenticated request.
+      // API keys are independent of browser login sessions.
+      if (user && !user.api && (!user.sid || !(await WIKI.models.userSessions.renew(user.id, user.sid)))) {
+        user = null
       }
 
       // JWT is NOT valid, set as guest
