@@ -70,6 +70,10 @@ router.all('/login/:strategy/callback', async (req, res, next) => {
     const authResult = await WIKI.models.users.login({
       strategy: req.params.strategy
     }, { req, res })
+    if (!authResult.jwt) {
+      const bgUrl = !_.isEmpty(WIKI.config.auth.loginBgUrl) ? WIKI.config.auth.loginBgUrl : '/_assets/img/splash/1.jpg'
+      return res.render('login', { bgUrl, hideLocal: WIKI.config.auth.hideLocal, initialLoginResponse: authResult })
+    }
     res.cookie('jwt', authResult.jwt, { expires: moment().add(1, 'y').toDate() })
 
     const loginRedirect = req.cookies['loginRedirect']
@@ -103,8 +107,13 @@ router.post('/login', bruteforce.prevent, async (req, res, next) => {
         password: req.body.pass
       }, { req, res })
       req.brute.reset()
-      res.cookie('jwt', authResult.jwt, { expires: moment().add(1, 'y').toDate() })
-      res.redirect('/')
+      if (authResult.jwt) {
+        res.cookie('jwt', authResult.jwt, { expires: moment().add(1, 'y').toDate() })
+        res.redirect('/')
+      } else {
+        const bgUrl = !_.isEmpty(WIKI.config.auth.loginBgUrl) ? WIKI.config.auth.loginBgUrl : '/_assets/img/splash/1.jpg'
+        res.render('login', { bgUrl, hideLocal: WIKI.config.auth.hideLocal, initialLoginResponse: authResult })
+      }
     } catch (err) {
       const { formStrategies, socialStrategies } = await WIKI.models.authentication.getStrategiesForLegacyClient()
       res.render('legacy/login', {
@@ -149,12 +158,13 @@ router.get('/verify/:token', bruteforce.prevent, async (req, res, next) => {
     const usr = await WIKI.models.userKeys.validateToken({ kind: 'verify', token: req.params.token })
     await WIKI.models.users.query().patch({ isVerified: true }).where('id', usr.id)
     req.brute.reset()
-    if (WIKI.config.auth.enforce2FA) {
-      res.redirect('/login')
+    const result = await WIKI.models.users.afterLoginChecks(usr, { req, res })
+    if (result.jwt) {
+      res.cookie('jwt', result.jwt, { expires: moment().add(1, 'years').toDate() })
+      res.redirect(result.redirect || '/')
     } else {
-      const result = await WIKI.models.users.refreshToken(usr)
-      res.cookie('jwt', result.token, { expires: moment().add(1, 'years').toDate() })
-      res.redirect('/')
+      const bgUrl = !_.isEmpty(WIKI.config.auth.loginBgUrl) ? WIKI.config.auth.loginBgUrl : '/_assets/img/splash/1.jpg'
+      res.render('login', { bgUrl, hideLocal: WIKI.config.auth.hideLocal, initialLoginResponse: result })
     }
   } catch (err) {
     next(err)
@@ -174,7 +184,7 @@ router.get('/login-reset/:token', bruteforce.prevent, async (req, res, next) => 
 
     const changePwdContinuationToken = await WIKI.models.userKeys.generateToken({
       userId: usr.id,
-      kind: 'changePwd'
+      kind: 'resetChangePwd'
     })
     const bgUrl = !_.isEmpty(WIKI.config.auth.loginBgUrl) ? WIKI.config.auth.loginBgUrl : '/_assets/img/splash/1.jpg'
     res.render('login', { bgUrl, hideLocal: WIKI.config.auth.hideLocal, changePwdContinuationToken })
