@@ -55,19 +55,20 @@ module.exports = class UserKey extends Model {
     return token
   }
 
-  static async validateToken ({ kind, token, skipDelete }, context) {
-    const res = await WIKI.models.userKeys.query().findOne({ kind, token }).withGraphJoined('user')
-    if (res) {
-      if (skipDelete !== true) {
-        await WIKI.models.userKeys.query().deleteById(res.id)
-      }
-      if (DateTime.utc() > DateTime.fromISO(res.validUntil)) {
-        throw new WIKI.Error.AuthValidationTokenInvalid()
-      }
-      return res.user
-    } else {
+  static async validateToken ({ kind, token, skipDelete, returnKey }, context) {
+    const kinds = Array.isArray(kind) ? kind : [kind]
+    const res = await WIKI.models.userKeys.query()
+      .where('token', token)
+      .whereIn('kind', kinds)
+      .first()
+      .withGraphJoined('user')
+    if (!res) throw new WIKI.Error.AuthValidationTokenInvalid()
+    if (DateTime.utc() > DateTime.fromISO(res.validUntil)) {
+      await WIKI.models.userKeys.query().deleteById(res.id)
       throw new WIKI.Error.AuthValidationTokenInvalid()
     }
+    if (skipDelete !== true) await WIKI.models.userKeys.query().deleteById(res.id)
+    return returnKey === true ? { user: res.user, kind: res.kind } : res.user
   }
 
   static async destroyToken ({ token }) {
