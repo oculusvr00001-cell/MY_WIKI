@@ -503,6 +503,8 @@ module.exports = class User extends Model {
         if (user.verifyTFA(securityCode)) {
           if (setup) {
             await user.enableTFA()
+            // Keep the setup token reusable for incorrect-code retries only.
+            await WIKI.models.userKeys.destroyToken({ token: continuationToken })
           }
           return WIKI.models.users.afterLoginChecks(user, context, { skipTFA: true })
         } else {
