@@ -159,14 +159,21 @@ module.exports = {
           }
         } catch (errc) {
           WIKI.logger.warn(errc)
-          return next()
+          user = null
         }
       }
 
       // Renew the one active interactive session on every authenticated request.
       // API keys are independent of browser login sessions.
-      if (user && !user.api && (!user.sid || !(await WIKI.models.userSessions.renew(user.id, user.sid)))) {
-        user = null
+      if (user && !user.api) {
+        try {
+          if (!user.sid || !(await WIKI.models.userSessions.renew(user.id, user.sid))) {
+            user = null
+          }
+        } catch (errc) {
+          WIKI.logger.warn(errc)
+          user = null
+        }
       }
 
       // JWT is NOT valid, set as guest
