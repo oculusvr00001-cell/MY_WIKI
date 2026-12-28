@@ -78,6 +78,10 @@ type UserMutation {
     id: Int!
   ): DefaultResponse @auth(requires: ["manage:users", "manage:system"])
 
+  releaseSession(
+    id: Int!
+  ): DefaultResponse @auth(requires: ["manage:users", "manage:system"])
+
   enableTFA(
     id: Int!
   ): DefaultResponse @auth(requires: ["manage:users", "manage:system"])
