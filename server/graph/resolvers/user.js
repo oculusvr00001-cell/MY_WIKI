@@ -133,6 +133,7 @@ module.exports = {
           throw new Error('Cannot deactivate system accounts.')
         }
         await WIKI.models.users.query().patch({ isActive: false }).findById(args.id)
+        await WIKI.models.userSessions.releaseUser(args.id)
 
         WIKI.auth.revokeUserTokens({ id: args.id, kind: 'u' })
         WIKI.events.outbound.emit('addAuthRevoke', { id: args.id, kind: 'u' })
