@@ -147,6 +147,7 @@ module.exports = {
           if (!jwtPayload || !jwtPayload.sid || !(await WIKI.models.userSessions.isActive(jwtPayload.id, jwtPayload.sid))) throw new WIKI.Error.AuthRequired()
           const newToken = await WIKI.models.users.refreshToken(jwtPayload.id, jwtPayload.sid)
           user = newToken.user
+          user.sid = jwtPayload.sid
           user.permissions = user.getGlobalPermissions()
           user.groups = user.getGroups()
           req.user = user
